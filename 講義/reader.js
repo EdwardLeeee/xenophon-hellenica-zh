@@ -1157,11 +1157,18 @@ function lessonPage(){
  header.before(tools);nav.hidden=true;
  for(const section of before){
   const heading=qs('h3',section);
-  const d=accordion(heading.textContent);
+  // Keep the glossary a separate action, even while the cards are collapsed.
+  const glossary=qs('a.card-index',heading);
+  glossary?.remove();
+  const d=accordion(glossary?'名詞小卡':heading.textContent);
   const count=all('.card,svg.gmap',section).length;if(count)qs('summary',d).append('　'+count);
   const body=node('div','supplement');
   while(section.firstChild)body.append(section.firstChild);
-  section.append(d);d.append(body);heading.classList.add('in-supplement')
+  section.append(d);d.append(body);
+  if(glossary){
+   section.classList.add('with-index');
+   section.append(glossary)
+  }else heading.classList.add('in-supplement')
  }
  const intro=all('section>.chapter');
  function directory(){
@@ -1264,7 +1271,7 @@ function lessonPage(){
   const pct=Math.max(0,Math.min(100,Math.round(100*scrollY/Math.max(1,root.scrollHeight-innerHeight))));
   progress.value=pct;progress.setAttribute('aria-label','本課進度 '+pct+'%');
   if(Math.abs(scrollY-lastY)>7){
-   tools.classList.toggle('tucked',!!cfg.immersive&&scrollY>160&&scrollY>lastY&&!tools.contains(document.activeElement));lastY=scrollY
+   tools.classList.toggle('tucked',!!cfg.immersive&&!draft&&scrollY>160&&scrollY>lastY&&!tools.contains(document.activeElement));lastY=scrollY
   }
  }
  function changed(){
@@ -1287,22 +1294,32 @@ function lessonPage(){
   body.append(node('p','',info(r)),node('strong','',r.title),
    node('div','actions',link('查看書籤',homeUrl('marks'),'plain'),button('移除書籤',()=>{d.close();askRemove(old||r,()=>toast('已移除書籤'))},'plain')))
  }
- let draft;
- const popup=node('div','writing-choice',button('畫線',()=>{
+ let draft,choosing=false,releaseTimer;
+ const actions=node('div','writing-choice',button('畫線',()=>{
    if(!draft)return;
    if(save('notes',[draft,...annotations()])){draw();toast('已畫線');dismiss()}
-  }),button('寫筆記',()=>startNote()));
- document.body.append(popup);popup.hidden=true;
- function dismiss(){popup.hidden=true;draft=null;window.getSelection()?.removeAllRanges()}
+  },'ctl primary'),button('寫筆記',()=>{if(draft)startNote()},'ctl'),button('取消',dismiss,'plain'));
+ actions.setAttribute('role','group');actions.setAttribute('aria-label','選取文字');
+ actions.hidden=true;tools.append(actions);
+ function setDraft(value){
+  draft=value;
+  actions.hidden=!value;
+  tools.classList.toggle('selecting',!!value);
+  if(value)tools.classList.remove('tucked')
+ }
+ function dismiss(){
+  clearTimeout(releaseTimer);choosing=false;
+  setDraft(null);window.getSelection()?.removeAllRanges()
+ }
  function startNote(){
   const r=draft||markRecord('note','');r.at='anchor='+r.uid;r.type='note';
   dismiss();editor(r,draw)
  }
  function selected(){
-  const s=window.getSelection();popup.hidden=true;draft=null;
+  const s=window.getSelection();
   if(!s||s.isCollapsed||!s.rangeCount)return;
   const range=s.getRangeAt(0);
-  const get=n=>(n.nodeType===1?n:n.parentElement).closest('[data-block]');
+  const get=n=>(n.nodeType===1?n:n.parentElement)?.closest('[data-block]');
   const p=get(range.startContainer),q=get(range.endContainer);if(!p||!q)return;
   const start=+p.dataset.block,end=+q.dataset.block;
   if(end<start)return;
@@ -1321,15 +1338,28 @@ function lessonPage(){
    if(quote.trim())selections.push({j,a,b,quote})
   }
   if(!selections.length)return;
-  draft=markRecord('line','');draft.at='anchor='+draft.uid;
-  draft.block=selections[0].j;draft.sec=sections.indexOf(p.closest('section'));draft.selections=selections;
-  draft.quote=selections.map(r=>r.quote).join(' ');
-  const rect=range.getBoundingClientRect();
-  popup.style.top=Math.min(innerHeight-69,Math.max(75,rect.bottom+8))+'px';
-  popup.style.left=Math.max(8,Math.min(innerWidth-185,rect.left))+'px';popup.hidden=false
+  const line=markRecord('line','');
+  return {...line,at:'anchor='+line.uid,block:selections[0].j,sec:sections.indexOf(p.closest('section')),
+   selections,quote:selections.map(r=>r.quote).join(' ')}
  }
- document.addEventListener('selectionchange',()=>{if(!qs('dialog[open]'))selected()});
- popup.addEventListener('mousedown',e=>e.preventDefault());
+ function syncSelection(){
+  if(!choosing&&!qs('dialog[open]'))setDraft(selected())
+ }
+ // Safari may collapse the range between pressing a toolbar button and its click.
+ actions.addEventListener('pointerdown',e=>{
+  if(!e.target.closest('button'))return;
+  clearTimeout(releaseTimer);choosing=true
+ });
+ actions.addEventListener('mousedown',e=>e.preventDefault());
+ function release(){
+  if(!choosing)return;
+  clearTimeout(releaseTimer);
+  releaseTimer=setTimeout(()=>{choosing=false;syncSelection()},400)
+ }
+ window.addEventListener('pointerup',release,true);
+ window.addEventListener('pointercancel',release,true);
+ document.addEventListener('selectionchange',syncSelection);
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&draft)dismiss()});
  function draw(){
   for(const m of all('mark.personal'))m.replaceWith(...m.childNodes);
   for(const r of notes()){
